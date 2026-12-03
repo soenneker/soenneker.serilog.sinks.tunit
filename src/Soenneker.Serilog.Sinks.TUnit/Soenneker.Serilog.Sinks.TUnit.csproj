@@ -52,7 +52,7 @@
         <PackageReference Include="Serilog" Version="4.4.1" />
         <PackageReference Include="Soenneker.Utils.ReusableStringWriter" Version="11.0.43" />
         <PackageReference Include="Soenneker.Atomics.ValueBools" Version="11.0.59" />
-        <PackageReference Include="TUnit.Core" Version="1.90.2" />
+        <PackageReference Include="TUnit.Core" Version="1.90.3" />
         <PackageReference Include="Soenneker.Extensions.Task" Version="11.0.146" />
         <PackageReference Include="Soenneker.Extensions.ValueTask" Version="11.0.139" />
     </ItemGroup>
