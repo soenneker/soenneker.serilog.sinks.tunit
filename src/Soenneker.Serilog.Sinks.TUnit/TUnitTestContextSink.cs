@@ -40,47 +40,37 @@ public sealed class TUnitTestContextSink : ITUnitTestContextSink
     private readonly SemaphoreSlim? _publisherSignal;
     private readonly Task? _publisherTask;
 
-    private readonly Func<Type, ImmediateUpdatePublisher?>? _createPublisher;
+    private static readonly Lazy<ImmediateUpdatePublisher?> _immediateUpdatePublisher = new(CreateImmediateUpdatePublisher);
     private readonly Func<TestContext, string, string, ValueTask>? _outputPublisher;
-    private ImmediateUpdatePublisher? _immediateUpdatePublisher;
     private ValueAtomicBool _disposed;
     private int _activeEmits;
     private int _publisherFailureReported;
 
-    [System.Diagnostics.CodeAnalysis.RequiresUnreferencedCode("The default live-output adapter discovers TUnit internals. Supply an explicit output publisher when trimming.")]
     public TUnitTestContextSink() : this(new MessageTemplateTextFormatter(_defaultTemplate, null),
         new TUnitTestContextSinkOptions(), true)
     {
     }
 
-    [System.Diagnostics.CodeAnalysis.RequiresUnreferencedCode("The default live-output adapter discovers TUnit internals. Supply an explicit output publisher when trimming.")]
     public TUnitTestContextSink(ITextFormatter formatter) : this(formatter, new TUnitTestContextSinkOptions(), false)
     {
     }
 
-    [System.Diagnostics.CodeAnalysis.RequiresUnreferencedCode("The default live-output adapter discovers TUnit internals. Supply an explicit output publisher when trimming.")]
     public TUnitTestContextSink(TUnitTestContextSinkOptions options) : this(
         new MessageTemplateTextFormatter(_defaultTemplate, null), options, true)
     {
     }
 
-    [System.Diagnostics.CodeAnalysis.RequiresUnreferencedCode("The default live-output adapter discovers TUnit internals. Supply an explicit output publisher when trimming.")]
     public TUnitTestContextSink(ITextFormatter formatter, TUnitTestContextSinkOptions options) : this(formatter, options, false)
     {
     }
 
-    [System.Diagnostics.CodeAnalysis.RequiresUnreferencedCode("The default live-output adapter discovers TUnit internals. Supply an explicit output publisher when trimming.")]
-    private TUnitTestContextSink(ITextFormatter formatter, TUnitTestContextSinkOptions options, bool appendException)
-        : this(formatter, options, appendException, CreateImmediateUpdatePublisher, null) { }
-
     public TUnitTestContextSink(ITextFormatter formatter, TUnitTestContextSinkOptions options,
         Func<TestContext, string, string, ValueTask> outputPublisher)
-        : this(formatter, options, false, null, outputPublisher ?? throw new ArgumentNullException(nameof(outputPublisher))) { }
+        : this(formatter, options, false, outputPublisher ?? throw new ArgumentNullException(nameof(outputPublisher))) { }
 
     private TUnitTestContextSink(ITextFormatter formatter, TUnitTestContextSinkOptions options, bool appendException,
-        Func<Type, ImmediateUpdatePublisher?>? createPublisher, Func<TestContext, string, string, ValueTask>? outputPublisher)
+        Func<TestContext, string, string, ValueTask>? outputPublisher = null)
     {
-        _createPublisher = createPublisher;
         _outputPublisher = outputPublisher;
         _formatter = formatter ?? throw new ArgumentNullException(nameof(formatter));
         ArgumentNullException.ThrowIfNull(options);
@@ -309,18 +299,8 @@ public sealed class TUnitTestContextSink : ITUnitTestContextSink
         if (serviceProvider is null)
             throw new InvalidOperationException("TUnit's service provider is unavailable.");
 
-        Type serviceProviderType = serviceProvider.GetType();
-        ImmediateUpdatePublisher? publisher = Volatile.Read(ref _immediateUpdatePublisher);
-
-        if (publisher is null || publisher.ServiceProviderType != serviceProviderType)
-        {
-            publisher = _createPublisher!(serviceProviderType);
-
-            if (publisher is null)
-                throw new InvalidOperationException("TUnit's live output publisher is unavailable.");
-
-            Volatile.Write(ref _immediateUpdatePublisher, publisher);
-        }
+        ImmediateUpdatePublisher publisher = _immediateUpdatePublisher.Value
+            ?? throw new InvalidOperationException("TUnit's live output publisher is unavailable.");
 
         object? messageBus = serviceProvider.GetService(publisher.MessageBusType);
 
@@ -400,10 +380,10 @@ public sealed class TUnitTestContextSink : ITUnitTestContextSink
         return Math.Min(_throttleTimestampTicks, _priorityThrottleTimestampTicks);
     }
 
-    [System.Diagnostics.CodeAnalysis.RequiresUnreferencedCode("The default live-output adapter discovers TUnit internals. Supply an explicit output publisher when trimming.")]
-    private static ImmediateUpdatePublisher? CreateImmediateUpdatePublisher(Type serviceProviderType)
+    private static ImmediateUpdatePublisher? CreateImmediateUpdatePublisher()
     {
-        Type? messageBusType = serviceProviderType.Assembly.GetType("TUnit.Engine.TUnitMessageBus");
+        // A constant assembly-qualified name lets the linker preserve the optional engine's live-output method.
+        Type? messageBusType = Type.GetType("TUnit.Engine.TUnitMessageBus, TUnit.Engine", throwOnError: false);
 
         if (messageBusType is null)
             return null;
@@ -413,7 +393,7 @@ public sealed class TUnitTestContextSink : ITUnitTestContextSink
 
         return publishMethod is null
             ? null
-            : new ImmediateUpdatePublisher(serviceProviderType, messageBusType, MethodInvoker.Create(publishMethod));
+            : new ImmediateUpdatePublisher(messageBusType, MethodInvoker.Create(publishMethod));
     }
 
     private static IServiceProvider? GetServiceProvider(TestContext context)

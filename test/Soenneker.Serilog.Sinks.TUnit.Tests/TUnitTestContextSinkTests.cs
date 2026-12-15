@@ -1,4 +1,3 @@
-using AwesomeAssertions;
 using Serilog;
 using System;
 using System.Diagnostics;
@@ -34,11 +33,11 @@ public sealed class TUnitTestContextSinkTests
 
         stopwatch.Stop();
 
-        stopwatch.Elapsed.Should().BeGreaterThan(TimeSpan.FromSeconds(iterations - 1));
+        await Assert.That(stopwatch.Elapsed > TimeSpan.FromSeconds(iterations - 1)).IsTrue();
     }
 
     [Test]
-    public void Sink_should_handle_many_messages()
+    public async ValueTask Sink_should_handle_many_messages()
     {
         const int iterations = 20000;
 
@@ -56,11 +55,11 @@ public sealed class TUnitTestContextSinkTests
             logger.Information("Bulk log {Iteration}/{Total}", i, iterations);
         }
 
-        iterations.Should().Be(20000);
+        await Assert.That(TestContext.Current!.GetStandardOutput()).Contains($"Bulk log {iterations}/{iterations}");
     }
 
     [Test]
-    public void Sink_should_write_final_logs_when_test_ends_immediately()
+    public async ValueTask Sink_should_write_final_logs_when_test_ends_immediately()
     {
         const string marker = "FINAL_TUNIT_OUTPUT_FLUSH_MARKER";
 
@@ -76,11 +75,11 @@ public sealed class TUnitTestContextSinkTests
         logger.Information("{Marker} first line", marker);
         logger.Information("{Marker} second throttled line", marker);
 
-        marker.Should().Be("FINAL_TUNIT_OUTPUT_FLUSH_MARKER");
+        await Assert.That(TestContext.Current!.GetStandardOutput()).Contains($"{marker} second throttled line");
     }
 
     [Test]
-    public void Sink_should_preserve_log_order_in_one_output_channel()
+    public async ValueTask Sink_should_preserve_log_order_in_one_output_channel()
     {
         const string firstMarker = "FIRST_OUTPUT_MARKER";
         const string errorMarker = "ERROR_OUTPUT_MARKER";
@@ -100,16 +99,16 @@ public sealed class TUnitTestContextSinkTests
 
         string output = TestContext.Current!.GetStandardOutput();
 
-        output.Should().Contain(firstMarker);
-        output.Should().Contain(errorMarker);
-        output.Should().Contain(lastMarker);
-        output.IndexOf(firstMarker, StringComparison.Ordinal).Should().BeLessThan(output.IndexOf(errorMarker, StringComparison.Ordinal));
-        output.IndexOf(errorMarker, StringComparison.Ordinal).Should().BeLessThan(output.IndexOf(lastMarker, StringComparison.Ordinal));
-        TestContext.Current.GetErrorOutput().Should().NotContain(errorMarker);
+        await Assert.That(output).Contains(firstMarker);
+        await Assert.That(output).Contains(errorMarker);
+        await Assert.That(output).Contains(lastMarker);
+        await Assert.That(output.IndexOf(firstMarker, StringComparison.Ordinal)).IsLessThan(output.IndexOf(errorMarker, StringComparison.Ordinal));
+        await Assert.That(output.IndexOf(errorMarker, StringComparison.Ordinal)).IsLessThan(output.IndexOf(lastMarker, StringComparison.Ordinal));
+        await Assert.That(TestContext.Current.GetErrorOutput()).DoesNotContain(errorMarker);
     }
 
     [Test]
-    public void Sink_should_write_concurrent_events_as_atomic_lines()
+    public async ValueTask Sink_should_write_concurrent_events_as_atomic_lines()
     {
         const int iterations = 4000;
         const string marker = "ATOMIC_TUNIT_LINE";
@@ -128,15 +127,14 @@ public sealed class TUnitTestContextSinkTests
                                             .Where(line => line.Contains(marker, StringComparison.Ordinal))
                                             .ToArray();
 
-        lines.Should().HaveCount(iterations);
-        lines.Select(line => line[(line.IndexOf(marker, StringComparison.Ordinal) + marker.Length + 1)..])
-             .Distinct(StringComparer.Ordinal)
-             .Should()
-             .HaveCount(iterations);
+        await Assert.That(lines.Length).IsEqualTo(iterations);
+        int unique = lines.Select(line => line[(line.IndexOf(marker, StringComparison.Ordinal) + marker.Length + 1)..])
+                          .Distinct(StringComparer.Ordinal).Count();
+        await Assert.That(unique).IsEqualTo(iterations);
     }
 
     [Test]
-    public void Sink_should_put_exceptions_on_the_next_line()
+    public async ValueTask Sink_should_put_exceptions_on_the_next_line()
     {
         using Logger logger = new LoggerConfiguration()
                               .WriteTo.Sink(new TUnitTestContextSink(new TUnitTestContextSinkOptions
@@ -147,8 +145,7 @@ public sealed class TUnitTestContextSinkTests
 
         logger.Error(new InvalidOperationException("EXPECTED_EXCEPTION_TEXT"), "EXPECTED_FAILURE_MESSAGE");
 
-        TestContext.Current!.GetStandardOutput()
-                   .Should()
-                   .Contain($"EXPECTED_FAILURE_MESSAGE{Environment.NewLine}System.InvalidOperationException: EXPECTED_EXCEPTION_TEXT");
+        await Assert.That(TestContext.Current!.GetStandardOutput())
+                    .Contains($"EXPECTED_FAILURE_MESSAGE{Environment.NewLine}System.InvalidOperationException: EXPECTED_EXCEPTION_TEXT");
     }
 }
