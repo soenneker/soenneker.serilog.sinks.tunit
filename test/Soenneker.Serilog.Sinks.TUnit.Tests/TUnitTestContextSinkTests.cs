@@ -11,6 +11,18 @@ namespace Soenneker.Serilog.Sinks.TUnit.Tests;
 public sealed class TUnitTestContextSinkTests
 {
     [Test]
+    public async ValueTask Sink_should_trim_formatter_newlines_before_writing_one_line()
+    {
+        var formatter = new global::Serilog.Formatting.Display.MessageTemplateTextFormatter("{Message:lj}{NewLine}{NewLine}");
+        using Logger logger = new LoggerConfiguration()
+            .WriteTo.Sink(new TUnitTestContextSink(formatter, new TUnitTestContextSinkOptions { EnableImmediateUpdates = false }))
+            .CreateLogger();
+        logger.Information("first-trimmed");
+        logger.Information("second-trimmed");
+        await Assert.That(TestContext.Current!.GetStandardOutput()).Contains($"first-trimmed{Environment.NewLine}second-trimmed");
+    }
+
+    [Test]
     public async ValueTask Sink_should_emit_messages_every_second(CancellationToken cancellationToken)
     {
         const int iterations = 5;

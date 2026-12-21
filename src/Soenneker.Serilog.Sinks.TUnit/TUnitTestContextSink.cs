@@ -104,13 +104,8 @@ public sealed class TUnitTestContextSink : ITUnitTestContextSink
                 return;
 
             string message = Format(logEvent);
-            int messageLength = GetMessageLengthWithoutTrailingNewLines(message);
-
-            if (messageLength == 0)
+            if (message.Length == 0)
                 return;
-
-            if (messageLength != message.Length)
-                message = message[..messageLength];
 
             bool isPriority = logEvent.Level >= LogEventLevel.Error;
             WriteToTestOutput(context, message);
@@ -156,11 +151,15 @@ public sealed class TUnitTestContextSink : ITUnitTestContextSink
         {
             writer.Reset();
             _formatter.Format(logEvent, writer);
-            string message = writer.Finish();
+            var buffer = writer.GetStringBuilder();
+            if (_appendException && logEvent.Exception is not null)
+                buffer.AppendLine().Append(logEvent.Exception.ToString());
 
-            return _appendException && logEvent.Exception is not null
-                ? string.Concat(message, Environment.NewLine, logEvent.Exception.ToString())
-                : message;
+            int length = buffer.Length;
+            while (length > 0 && buffer[length - 1] is '\r' or '\n')
+                length--;
+
+            return length == buffer.Length ? writer.Finish() : buffer.ToString(0, length);
         }
         finally
         {
@@ -472,26 +471,6 @@ public sealed class TUnitTestContextSink : ITUnitTestContextSink
     }
 
     private static void WriteToTestOutput(TestContext context, string message) => context.Output.WriteLine(message);
-
-    private static int GetMessageLengthWithoutTrailingNewLines(string message)
-    {
-        int length = message.Length;
-
-        while (length > 0)
-        {
-            char c = message[length - 1];
-
-            if (c is '\r' or '\n')
-            {
-                length--;
-                continue;
-            }
-
-            break;
-        }
-
-        return length;
-    }
 
     private static PropertyBag CreateProperties(string? output, string? error)
     {
