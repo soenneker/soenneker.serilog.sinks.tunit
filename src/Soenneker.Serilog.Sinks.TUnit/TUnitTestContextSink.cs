@@ -21,7 +21,6 @@ using System.Threading.Tasks;
 namespace Soenneker.Serilog.Sinks.TUnit;
 
 // ReSharper disable once InconsistentNaming
-/// <inheritdoc cref="ITUnitTestContextSink" />
 public sealed class TUnitTestContextSink : ITUnitTestContextSink
 {
     private const string _defaultTemplate = "[{Timestamp:HH:mm:ss.fff} {Level:u3}] {Message:lj}";
@@ -32,11 +31,11 @@ public sealed class TUnitTestContextSink : ITUnitTestContextSink
 
     private readonly ITextFormatter _formatter;
     private readonly bool _appendException;
-    private readonly bool _immediateUpdatesEnabled;
     private readonly long _throttleTimestampTicks;
-    private readonly ConcurrentBag<ReusableStringWriter> _writers = new();
-    private readonly ConditionalWeakTable<TestContext, ImmediateUpdateState> _states = new();
-    private readonly ConcurrentQueue<ImmediateUpdateState> _pendingUpdates = new();
+    private ReusableStringWriter? _writer;
+    private ConcurrentBag<ReusableStringWriter>? _overflowWriters;
+    private readonly ConditionalWeakTable<TestContext, ImmediateUpdateState>? _states;
+    private readonly ConcurrentQueue<ImmediateUpdateState>? _pendingUpdates;
     private readonly SemaphoreSlim? _publisherSignal;
     private readonly Task? _publisherTask;
 
@@ -76,11 +75,12 @@ public sealed class TUnitTestContextSink : ITUnitTestContextSink
         ArgumentNullException.ThrowIfNull(options);
 
         _appendException = appendException;
-        _immediateUpdatesEnabled = options.EnableImmediateUpdates;
         _throttleTimestampTicks = GetThrottleTimestampTicks(options.ImmediateUpdateThrottle);
 
-        if (_immediateUpdatesEnabled)
+        if (options.EnableImmediateUpdates)
         {
+            _states = new();
+            _pendingUpdates = new();
             _publisherSignal = new SemaphoreSlim(0);
             _publisherTask = Task.Run(PublishUpdatesAsync);
         }
@@ -110,7 +110,7 @@ public sealed class TUnitTestContextSink : ITUnitTestContextSink
             bool isPriority = logEvent.Level >= LogEventLevel.Error;
             WriteToTestOutput(context, message);
 
-            if (_immediateUpdatesEnabled)
+            if (_states is not null)
                 QueueImmediateUpdate(context, isPriority);
         }
         catch
@@ -144,7 +144,9 @@ public sealed class TUnitTestContextSink : ITUnitTestContextSink
 
     private string Format(LogEvent logEvent)
     {
-        if (!_writers.TryTake(out ReusableStringWriter? writer))
+        // Concurrent and reentrant calls can borrow additional writers without blocking the formatter.
+        ReusableStringWriter? writer = Interlocked.Exchange(ref _writer, null);
+        if (writer is null && (Volatile.Read(ref _overflowWriters) is not { } pool || !pool.TryTake(out writer)))
             writer = new ReusableStringWriter();
 
         try
@@ -165,8 +167,8 @@ public sealed class TUnitTestContextSink : ITUnitTestContextSink
         {
             if (_disposed.Value)
                 writer.Dispose();
-            else
-                _writers.Add(writer);
+            else if (Interlocked.CompareExchange(ref _writer, writer, null) is not null)
+                LazyInitializer.EnsureInitialized(ref _overflowWriters, static () => new ConcurrentBag<ReusableStringWriter>()).Add(writer);
         }
     }
 
@@ -177,14 +179,14 @@ public sealed class TUnitTestContextSink : ITUnitTestContextSink
         if (context.Execution.Result is not null)
             return;
 
-        ImmediateUpdateState state = _states.GetValue(context, static current => new ImmediateUpdateState(current));
+        ImmediateUpdateState state = _states!.GetValue(context, static current => new ImmediateUpdateState(current));
         state.MarkDirty(isPriority);
 
         bool queued = state.TryQueue();
 
         if (queued)
         {
-            _pendingUpdates.Enqueue(state);
+            _pendingUpdates!.Enqueue(state);
             SignalPublisher();
         }
         else if (isPriority && state.TryRequestPriorityWake())
@@ -247,7 +249,7 @@ public sealed class TUnitTestContextSink : ITUnitTestContextSink
 
     private void DrainPendingUpdates(List<ImmediateUpdateState> scheduled)
     {
-        while (_pendingUpdates.TryDequeue(out ImmediateUpdateState? state))
+        while (_pendingUpdates!.TryDequeue(out ImmediateUpdateState? state))
             scheduled.Add(state);
     }
 
@@ -279,7 +281,7 @@ public sealed class TUnitTestContextSink : ITUnitTestContextSink
 
             if (changed && state.TryQueue())
             {
-                _pendingUpdates.Enqueue(state);
+                _pendingUpdates!.Enqueue(state);
                 SignalPublisher();
             }
         }
@@ -451,8 +453,12 @@ public sealed class TUnitTestContextSink : ITUnitTestContextSink
 
     private void DisposeWriters()
     {
-        while (_writers.TryTake(out ReusableStringWriter? writer))
-            writer.Dispose();
+        Interlocked.Exchange(ref _writer, null)?.Dispose();
+        if (_overflowWriters is { } pool)
+        {
+            while (pool.TryTake(out ReusableStringWriter? writer))
+                writer.Dispose();
+        }
     }
 
     private void ReportPublisherFailure(Exception exception)
