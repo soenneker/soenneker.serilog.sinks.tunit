@@ -17,6 +17,7 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
+using Soenneker.Asyncs.Semaphores;
 
 namespace Soenneker.Serilog.Sinks.TUnit;
 
@@ -36,7 +37,7 @@ public sealed class TUnitTestContextSink : ITUnitTestContextSink
     private ConcurrentBag<ReusableStringWriter>? _overflowWriters;
     private readonly ConditionalWeakTable<TestContext, ImmediateUpdateState>? _states;
     private readonly ConcurrentQueue<ImmediateUpdateState>? _pendingUpdates;
-    private readonly SemaphoreSlim? _publisherSignal;
+    private readonly AsyncSemaphore? _publisherSignal;
     private readonly Task? _publisherTask;
 
     private static readonly Lazy<ImmediateUpdatePublisher?> _immediateUpdatePublisher = new(CreateImmediateUpdatePublisher);
@@ -81,7 +82,7 @@ public sealed class TUnitTestContextSink : ITUnitTestContextSink
         {
             _states = new();
             _pendingUpdates = new();
-            _publisherSignal = new SemaphoreSlim(0);
+            _publisherSignal = new AsyncSemaphore(0, int.MaxValue);
             _publisherTask = Task.Run(PublishUpdatesAsync);
         }
     }
@@ -218,7 +219,7 @@ public sealed class TUnitTestContextSink : ITUnitTestContextSink
                         if (Volatile.Read(ref _activeEmits) == 0)
                             break;
 
-                        await _publisherSignal!.WaitAsync().NoSync();
+                        _ = await _publisherSignal!.Acquire().NoSync();
                     }
 
                     continue;
@@ -238,7 +239,10 @@ public sealed class TUnitTestContextSink : ITUnitTestContextSink
                 }
 
                 TimeSpan delay = GetNextDelay(scheduled, Stopwatch.GetTimestamp());
-                await _publisherSignal!.WaitAsync(delay).NoSync();
+                using var timeout = new CancellationTokenSource(delay);
+                // Signals are consumed, so the lease must not return a permit.
+                try { _ = await _publisherSignal!.Acquire(timeout.Token).NoSync(); }
+                catch (OperationCanceledException) when (timeout.IsCancellationRequested) { }
             }
         }
         catch (Exception exception)
@@ -407,16 +411,7 @@ public sealed class TUnitTestContextSink : ITUnitTestContextSink
         if (_publisherSignal is null)
             return;
 
-        try
-        {
-            _publisherSignal.Release();
-        }
-        catch (ObjectDisposedException)
-        {
-        }
-        catch (SemaphoreFullException)
-        {
-        }
+        _publisherSignal.Release();
     }
 
     private async ValueTask StopPublisherAsync()
@@ -431,7 +426,6 @@ public sealed class TUnitTestContextSink : ITUnitTestContextSink
 
         SignalPublisher();
         await _publisherTask.NoSync();
-        _publisherSignal!.Dispose();
     }
 
     private void StopPublisher()
@@ -448,7 +442,6 @@ public sealed class TUnitTestContextSink : ITUnitTestContextSink
 
         SignalPublisher();
         _publisherTask.GetAwaiter().GetResult();
-        _publisherSignal!.Dispose();
     }
 
     private void DisposeWriters()

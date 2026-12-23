@@ -49,6 +49,7 @@
     </ItemGroup>
 
     <ItemGroup>
+        <PackageReference Include="Soenneker.Asyncs.Semaphores" Version="11.0.57" />
         <PackageReference Include="Microsoft.Testing.Platform" Version="2.5.3" />
         <PackageReference Include="Serilog" Version="4.4.2" />
         <PackageReference Include="Soenneker.Utils.ReusableStringWriter" Version="11.0.48" />
