@@ -55,7 +55,7 @@
         <PackageReference Include="Soenneker.Utils.ReusableStringWriter" Version="11.0.48" />
         <PackageReference Include="Soenneker.Atomics.ValueBools" Version="11.0.63" />
         <PackageReference Include="TUnit.Core" Version="1.95.10" />
-        <PackageReference Include="Soenneker.Extensions.Task" Version="11.0.151" />
+        <PackageReference Include="Soenneker.Extensions.Task" Version="11.0.152" />
         <PackageReference Include="Soenneker.Extensions.ValueTask" Version="11.0.143" />
     </ItemGroup>
 </Project>
